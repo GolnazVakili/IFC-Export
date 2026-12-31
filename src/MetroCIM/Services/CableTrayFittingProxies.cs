@@ -27,20 +27,23 @@ internal static class CableTrayFittingProxies
         double minimumLength = document.Application.ShortCurveTolerance;
         foreach (Element element in new VisibilityService().GetVisibleElements(document, view))
         {
-            IList<Solid> solids;
+            bool fitting = MepModelElements.IsCableTrayFitting(element);
+            IList<GeometryObject> geometry;
             try
             {
-                solids = CreateReplacement(element, minimumLength);
+                geometry = fitting ? ExtractFine(element) : [];
+                if (geometry.Count == 0)
+                    geometry = CreateReplacement(element, minimumLength).Cast<GeometryObject>().ToList();
             }
             catch (Autodesk.Revit.Exceptions.ApplicationException)
             {
                 continue;
             }
 
-            if (solids.Count == 0)
+            if (geometry.Count == 0)
                 continue;
 
-            DirectShape? shape = CreateShape(document, solids, MepModelElements.IsCableTrayFitting(element));
+            DirectShape? shape = CreateShape(document, geometry, fitting);
             if (shape is null)
                 continue;
 
@@ -99,6 +102,46 @@ internal static class CableTrayFittingProxies
         }
         catch (Autodesk.Revit.Exceptions.ApplicationException)
         {
+        }
+    }
+
+    private static IList<GeometryObject> ExtractFine(Element element)
+    {
+        var options = new Options
+        {
+            DetailLevel = ViewDetailLevel.Fine,
+            IncludeNonVisibleObjects = false,
+            ComputeReferences = false
+        };
+
+        GeometryElement? geometry = element.get_Geometry(options);
+        var collected = new List<GeometryObject>();
+        if (geometry is not null)
+            CollectGeometry(geometry, collected);
+        return collected;
+    }
+
+    private static void CollectGeometry(GeometryElement geometry, List<GeometryObject> collected)
+    {
+        foreach (GeometryObject obj in geometry)
+        {
+            switch (obj)
+            {
+                case Solid solid when solid.Faces.Size > 0 && solid.Volume > 1e-9:
+                    collected.Add(solid);
+                    break;
+                case Mesh mesh when mesh.NumTriangles > 0:
+                    collected.Add(mesh);
+                    break;
+                case GeometryInstance instance:
+                    GeometryElement? instanceGeometry = instance.GetInstanceGeometry();
+                    if (instanceGeometry is not null)
+                        CollectGeometry(instanceGeometry, collected);
+                    break;
+                case GeometryElement nested:
+                    CollectGeometry(nested, collected);
+                    break;
+            }
         }
     }
 
@@ -650,7 +693,7 @@ internal static class CableTrayFittingProxies
         ];
     }
 
-    private static DirectShape? CreateShape(Document document, IList<Solid> solids, bool fitting)
+    private static DirectShape? CreateShape(Document document, IList<GeometryObject> geometry, bool fitting)
     {
         foreach (BuiltInCategory category in new[]
                  {
@@ -666,7 +709,7 @@ internal static class CableTrayFittingProxies
             try
             {
                 DirectShape shape = DirectShape.CreateElement(document, cat.Id);
-                shape.SetShape(solids.Cast<GeometryObject>().ToList());
+                shape.SetShape(geometry);
                 shape.SetName(fitting ? "Cable tray fitting" : "Cable tray");
                 return shape;
             }

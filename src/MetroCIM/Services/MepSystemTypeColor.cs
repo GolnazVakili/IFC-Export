@@ -1,4 +1,5 @@
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Electrical;
 using MetroCIM.Models;
 using RevitColor = Autodesk.Revit.DB.Color;
 
@@ -94,12 +95,103 @@ public sealed class MepSystemTypeColor
             {
                 // Unassigned MEP system.
             }
+
+            return curve is Conduit ? FindSystemTypeFromCurve(curve, doc) : null;
         }
 
         if (element is FamilyInstance instance)
             return FindSystemTypeFromInstance(instance, doc);
 
         return null;
+    }
+
+    private static MEPSystemType? FindSystemTypeFromCurve(MEPCurve curve, Document doc)
+    {
+        var votes = new Dictionary<ElementId, (MEPSystemType Type, int Count)>();
+        ConnectorManager? manager;
+        try
+        {
+            manager = curve.ConnectorManager;
+        }
+        catch (Autodesk.Revit.Exceptions.ApplicationException)
+        {
+            return null;
+        }
+
+        if (manager is null)
+            return null;
+
+        foreach (Connector connector in manager.Connectors.Cast<Connector>())
+        {
+            try
+            {
+                TallySystem(connector.MEPSystem, doc, votes);
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+            }
+
+            IEnumerable<Connector> refs;
+            try
+            {
+                refs = connector.AllRefs.Cast<Connector>();
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                continue;
+            }
+
+            foreach (Connector other in refs)
+            {
+                Element? owner;
+                try
+                {
+                    owner = other.Owner;
+                }
+                catch (Autodesk.Revit.Exceptions.ApplicationException)
+                {
+                    continue;
+                }
+
+                if (owner is null || owner.Id == curve.Id)
+                    continue;
+
+                try
+                {
+                    TallySystem(other.MEPSystem, doc, votes);
+                }
+                catch (Autodesk.Revit.Exceptions.ApplicationException)
+                {
+                }
+
+                if (owner is MEPCurve otherCurve)
+                {
+                    try
+                    {
+                        TallySystem(otherCurve.MEPSystem, doc, votes);
+                    }
+                    catch (Autodesk.Revit.Exceptions.ApplicationException)
+                    {
+                    }
+
+                    continue;
+                }
+
+                if (owner is FamilyInstance instance &&
+                    FindSystemTypeFromInstance(instance, doc) is { } connected)
+                {
+                    if (votes.TryGetValue(connected.Id, out (MEPSystemType Type, int Count) existing))
+                        votes[connected.Id] = (existing.Type, existing.Count + 1);
+                    else
+                        votes[connected.Id] = (connected, 1);
+                }
+            }
+        }
+
+        return votes
+            .OrderByDescending(pair => pair.Value.Count)
+            .Select(pair => pair.Value.Type)
+            .FirstOrDefault();
     }
 
     private static MEPSystemType? FindSystemTypeFromInstance(FamilyInstance instance, Document doc)

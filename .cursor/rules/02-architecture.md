@@ -23,7 +23,7 @@ Then add pipe, duct, cable tray, and conduit runs, fittings, and accessories tha
 Use **surface / fill** colors, never projection-line color, as mesh albedo.
 
 1. View filter surface overrides — `GetOrderedFilters()`, `GetFilterOverrides`
-2. Element **surface** overrides (category overrides are skipped for pipes and for every fitting and accessory so they cannot hide system-type material)
+2. Element **surface** overrides (category overrides are skipped for pipes, conduits, and for every fitting and accessory so they cannot hide system-type material)
 3. **`MepSystemTypeColor`**: system-type material (never the fitting, accessory, or segment/type material), then system FillColor, then LineColor
 4. Material shading color, only when no earlier step produced a color. Use the instance material first (instance material parameters, then paint). If the instance has no material, use the type material (type material parameters, then the pipe segment material). If neither has a material, use the material inside the family: the shading color on the faces and meshes, including a nested family, and the largest visible area wins. Category material, then neutral gray, when the element still has no material.
 

@@ -1,4 +1,5 @@
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Electrical;
 using Autodesk.Revit.DB.Plumbing;
 using MetroCIM.Models;
 using RevitColor = Autodesk.Revit.DB.Color;
@@ -112,6 +113,20 @@ public sealed class ColorResolver
         if (TryGetMaterialAppearance(element, view, out ResolvedAppearance materialColor) ||
             (!ReferenceEquals(element, source) &&
              TryGetMaterialAppearance(source, view, out materialColor)))
+        {
+            if (IsConduitRun(element) &&
+                IsDefaultGray(materialColor) &&
+                TryGetConnectedFittingMaterial(element, view, out ResolvedAppearance fittingMaterial) &&
+                !IsDefaultGray(fittingMaterial))
+            {
+                return WithTransparency(fittingMaterial, transparency);
+            }
+
+            return WithTransparency(materialColor, transparency);
+        }
+
+        if (IsConduitRun(element) &&
+            TryGetConnectedFittingMaterial(element, view, out materialColor))
         {
             return WithTransparency(materialColor, transparency);
         }
@@ -325,6 +340,7 @@ public sealed class ColorResolver
 
         AddInstanceParameterMaterial(element, BuiltInParameter.MATERIAL_ID_PARAM, Add);
         AddMaterialParameters(element, instanceOnly: true, Add);
+        AddGeometryMaterialIds(element, Add);
 
         try
         {
@@ -353,7 +369,10 @@ public sealed class ColorResolver
         {
             AddParameterMaterial(type, BuiltInParameter.MATERIAL_ID_PARAM, Add);
             AddMaterialParameters(type, instanceOnly: false, Add);
+            AddGeometryMaterialIds(type, Add);
         }
+
+        AddGeometryMaterialIds(element, Add);
 
         if (element is Pipe pipe)
         {
@@ -628,6 +647,72 @@ public sealed class ColorResolver
         }
     }
 
+    private static void AddGeometryMaterialIds(Element element, Action<ElementId> add)
+    {
+        try
+        {
+            foreach (ElementId id in element.GetMaterialIds(false))
+                add(id);
+        }
+        catch (Autodesk.Revit.Exceptions.ApplicationException)
+        {
+        }
+    }
+
+    private bool TryGetConnectedFittingMaterial(
+        Element element,
+        View3D view,
+        out ResolvedAppearance appearance)
+    {
+        appearance = default;
+        if (element is not Conduit conduit)
+            return false;
+
+        ConnectorManager? manager;
+        try
+        {
+            manager = conduit.ConnectorManager;
+        }
+        catch (Autodesk.Revit.Exceptions.ApplicationException)
+        {
+            return false;
+        }
+
+        if (manager is null)
+            return false;
+
+        foreach (Connector connector in manager.Connectors)
+        {
+            IEnumerable<Connector> refs;
+            try
+            {
+                refs = connector.AllRefs.Cast<Connector>();
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+                continue;
+            }
+
+            foreach (Connector other in refs)
+            {
+                if (other.Owner is not FamilyInstance fitting || fitting.Id == conduit.Id)
+                    continue;
+                if (!IsFittingOrAccessory(fitting))
+                    continue;
+                if (TryGetMaterialAppearance(fitting, view, out appearance) && !IsDefaultGray(appearance))
+                    return true;
+            }
+        }
+
+        appearance = default;
+        return false;
+    }
+
+    private static bool IsDefaultGray(ResolvedAppearance appearance) =>
+        appearance.R == ResolvedAppearance.Default.R &&
+        appearance.G == ResolvedAppearance.Default.G &&
+        appearance.B == ResolvedAppearance.Default.B;
+
     private static void AddParameterMaterial(Element element, BuiltInParameter builtIn, Action<ElementId> add)
     {
         try
@@ -731,8 +816,8 @@ public sealed class ColorResolver
         if (passing is not null && passing.Contains(element.Id))
             return true;
 
-        // Fittings are often missing from the view collector even when the view filter colors them.
-        if (passing is not null && !IsFittingOrAccessory(element))
+        // Fittings and conduit runs are often missing from the view collector even when the view filter colors them.
+        if (passing is not null && !IsFittingOrAccessory(element) && !IsConduitRun(element))
             return false;
 
         return PassesRulesDirectly(filter, element);
@@ -864,7 +949,7 @@ public sealed class ColorResolver
     }
 
     private static bool IsMepColorElement(Element element) =>
-        IsPipingElement(element) || IsFittingOrAccessory(element);
+        IsPipingElement(element) || IsConduitRun(element) || IsFittingOrAccessory(element);
 
     private static bool IsPipingElement(Element element)
     {
@@ -878,6 +963,14 @@ public sealed class ColorResolver
             BuiltInCategory.OST_PipeFitting or
             BuiltInCategory.OST_PipeAccessory or
             BuiltInCategory.OST_PlaceHolderPipes;
+    }
+
+    private static bool IsConduitRun(Element element)
+    {
+        if (element is Conduit)
+            return true;
+
+        return GetBuiltInCategory(element) is BuiltInCategory.OST_Conduit;
     }
 
     private static BuiltInCategory GetBuiltInCategory(Element element)
