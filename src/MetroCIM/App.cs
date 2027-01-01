@@ -64,9 +64,22 @@ public sealed class App : IExternalApplication
             Image = LoadPng("Resources/ifc_16.png")
         };
 
+        var aboutButton = new PushButtonData(
+            "About",
+            "About",
+            assemblyPath,
+            typeof(AboutCommand).FullName)
+        {
+            ToolTip = "About MetroCIM",
+            LongDescription = "MetroCIM exports the active view to glTF, XKT, and IFC.",
+            LargeImage = LoadPng("Resources/about_32.png"),
+            Image = LoadPng("Resources/about_16.png")
+        };
+
         panel.AddItem(gltfButton);
         panel.AddItem(xktButton);
         panel.AddItem(ifcButton);
+        panel.AddItem(aboutButton);
         return Result.Succeeded;
     }
 

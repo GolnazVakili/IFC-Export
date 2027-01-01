@@ -4,7 +4,14 @@ namespace MetroCIM.Services;
 
 public sealed class VisibilityService
 {
-    public IReadOnlyList<Element> GetVisibleElements(Document doc, View3D view, Action<int>? heartbeat = null)
+    public IReadOnlyList<Element> GetVisibleElements(Document doc, View3D view, Action<int>? heartbeat = null) =>
+        GetVisibleElements(doc, view, heartbeat, includeMepExtras: true);
+
+    public IReadOnlyList<Element> GetVisibleElements(
+        Document doc,
+        View3D view,
+        Action<int>? heartbeat,
+        bool includeMepExtras)
     {
         var results = new List<Element>();
 
@@ -29,7 +36,8 @@ public sealed class VisibilityService
             results.Add(element);
         }
 
-        AddMepRunsAndFittings(doc, view, tempHideIsolate, hiddenCategories, hiddenWorksets, results);
+        if (includeMepExtras)
+            AddMepRunsAndFittings(doc, view, tempHideIsolate, hiddenCategories, hiddenWorksets, results);
         return results;
     }
 

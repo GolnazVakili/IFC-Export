@@ -198,16 +198,18 @@ public sealed class IfcExporter
         bool exported;
         try
         {
-            colorsByIfcGuid = IfcAppearanceApplier.Apply(document, view);
-            appliedAppearance = colorsByIfcGuid.Count > 0;
-            List<(ElementId Id, bool WasHidden)> lightSourcesHidden = HideLightSources(view);
             FittingDetailSnapshot detail = UseFineFittingDetail(view);
             ExportProxySet trayProxies = view is View3D view3D
                 ? CableTrayFittingProxies.Add(document, view3D, colorsByIfcGuid)
-                : new ExportProxySet([], []);
+                : new ExportProxySet([], [], []);
             ExportProxySet flowProxies = view is View3D flowView
                 ? FlowFittingProxies.Add(document, flowView, colorsByIfcGuid)
-                : new ExportProxySet([], []);
+                : new ExportProxySet([], [], []);
+            colorsByIfcGuid = MergeColors(colorsByIfcGuid, IfcAppearanceApplier.Apply(document, view));
+            CableTrayFittingProxies.ApplyColors(document, view, trayProxies);
+            CableTrayFittingProxies.ApplyColors(document, view, flowProxies);
+            appliedAppearance = colorsByIfcGuid.Count > 0;
+            List<(ElementId Id, bool WasHidden)> lightSourcesHidden = HideLightSources(view);
             try
             {
                 exported = document.Export(folder, name, options);
@@ -229,6 +231,11 @@ public sealed class IfcExporter
             }
 
             IfcAppearanceApplier.HarvestStoredGuids(document, view, colorsByIfcGuid);
+            foreach ((ElementId shapeId, ResolvedAppearance appearance) in trayProxies.Appearances.Concat(flowProxies.Appearances))
+            {
+                if (document.GetElement(shapeId) is Element shape)
+                    IfcAppearanceApplier.Index(colorsByIfcGuid, shape, appearance);
+            }
         }
         catch (Exception ex)
         {
@@ -296,6 +303,15 @@ public sealed class IfcExporter
         }
 
         return IfcExportOutcome.Succeeded(setupName, path);
+    }
+
+    private static Dictionary<string, ResolvedAppearance> MergeColors(
+        Dictionary<string, ResolvedAppearance> first,
+        Dictionary<string, ResolvedAppearance> second)
+    {
+        foreach ((string key, ResolvedAppearance appearance) in second)
+            first[key] = appearance;
+        return first;
     }
 
     private static List<(ElementId Id, bool WasHidden)> HideLightSources(View view)

@@ -33,7 +33,7 @@ public sealed class IfcAppearanceApplier
         var coveredByParent = new HashSet<ElementId>();
 
         bool changed = false;
-        foreach (Element element in visibility.GetVisibleElements(document, view3D))
+        foreach (Element element in visibility.GetVisibleElements(document, view3D, heartbeat: null, includeMepExtras: false))
         {
             ResolvedAppearance appearance = colors.Resolve(element, view3D);
             IndexTree(colorsByIfcGuid, colors, view3D, element, null, lockedFittings, coveredByParent);
@@ -73,7 +73,7 @@ public sealed class IfcAppearanceApplier
         colors.Bind(view3D);
         var lockedFittings = new HashSet<ElementId>();
         var coveredByParent = new HashSet<ElementId>();
-        foreach (Element element in visibility.GetVisibleElements(document, view3D))
+        foreach (Element element in visibility.GetVisibleElements(document, view3D, heartbeat: null, includeMepExtras: false))
             IndexTree(colorsByIfcGuid, colors, view3D, element, null, lockedFittings, coveredByParent);
     }
 

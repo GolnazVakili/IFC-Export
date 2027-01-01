@@ -1,4 +1,4 @@
-# Builds MetroCIM Release and packages dist\Export-Setup.exe.
+# Builds MetroCIM Release and packages dist\Export-Setup.exe with NSIS.
 $ErrorActionPreference = 'Stop'
 
 function Expand-LongPath {
@@ -72,104 +72,69 @@ if (Test-Path -LiteralPath $stage) {
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-MetroCIM.ps1') -Destination (Join-Path $stage 'Install-MetroCIM.ps1') -Force
 Copy-Item -LiteralPath (Join-Path $releaseDir 'MetroCIM.addin') -Destination (Join-Path $stage 'MetroCIM.addin') -Force
 
-Get-ChildItem -LiteralPath $releaseDir -File | Where-Object {
+$payload = @(Get-ChildItem -LiteralPath $releaseDir -File | Where-Object {
     $_.Extension -in '.dll', '.json' -and $_.Name -notlike 'RevitAPI*'
-} | ForEach-Object {
-    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stage $_.Name) -Force
+})
+foreach ($file in $payload) {
+    Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $stage $file.Name) -Force
 }
 
-@(
-    '@echo off'
-    'cd /d "%~dp0"'
-    'powershell.exe -STA -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "%~dp0Install-MetroCIM.ps1" %*'
-    'exit /b %ERRORLEVEL%'
-) | Set-Content -LiteralPath (Join-Path $stage 'launch.cmd') -Encoding ASCII
-
-$files = @(Get-ChildItem -LiteralPath $stage -File)
-$fileLines = New-Object System.Collections.Generic.List[string]
-$sourceLines = New-Object System.Collections.Generic.List[string]
-for ($i = 0; $i -lt $files.Count; $i++) {
-    $fileLines.Add(('FILE{0}="{1}"' -f $i, $files[$i].Name))
-    $sourceLines.Add(('%FILE{0}%=' -f $i))
+$dll = Join-Path $stage 'MetroCIM.dll'
+$version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($dll).FileVersion
+if ([string]::IsNullOrWhiteSpace($version)) {
+    $version = '1.0.0.0'
 }
 
-$sedPath = Join-Path $tempRoot 'MetroCIM-Setup.sed'
-$stageForSed = $stage.TrimEnd('\') + '\'
+$parts = @($version.Split('.') | Where-Object { $_ -match '^\d+$' })
+while ($parts.Count -lt 4) {
+    $parts += '0'
+}
 
-$sed = @(
-    '[Version]'
-    'Class=IEXPRESS'
-    'SEDVersion=3'
-    '[Options]'
-    'PackagePurpose=InstallApp'
-    'ShowInstallProgramWindow=0'
-    'HideExtractAnimation=1'
-    'UseLongFileName=1'
-    'InsideCompressed=0'
-    'CAB_FixedSize=0'
-    'CAB_ResvCodeSigning=0'
-    'RebootMode=N'
-    'InstallPrompt=%InstallPrompt%'
-    'DisplayLicense=%DisplayLicense%'
-    'FinishMessage=%FinishMessage%'
-    'TargetName=%TargetName%'
-    'FriendlyName=%FriendlyName%'
-    'AppLaunched=%AppLaunched%'
-    'PostInstallCmd=%PostInstallCmd%'
-    'AdminQuietInstCmd=%AdminQuietInstCmd%'
-    'UserQuietInstCmd=%UserQuietInstCmd%'
-    'SourceFiles=SourceFiles'
-    '[Strings]'
-    'InstallPrompt='
-    'DisplayLicense='
-    'FinishMessage='
-    "TargetName=$setupBuilt"
-    'FriendlyName=Export'
-    'AppLaunched=launch.cmd'
-    'PostInstallCmd=<None>'
-    'AdminQuietInstCmd='
-    'UserQuietInstCmd='
-) + $fileLines + @(
-    '[SourceFiles]'
-    "SourceFiles0=$stageForSed"
-    '[SourceFiles0]'
-) + $sourceLines
+$version = ($parts | Select-Object -First 4) -join '.'
+$includeJson = @(Get-ChildItem -LiteralPath $stage -Filter '*.json' -File).Count -gt 0
 
-$sed | Set-Content -LiteralPath $sedPath -Encoding ASCII
+$makensis = @(
+    (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe')
+    (Join-Path $env:ProgramFiles 'NSIS\makensis.exe')
+    (Join-Path $env:LOCALAPPDATA 'NSIS\makensis.exe')
+) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+
+if (-not $makensis) {
+    $command = Get-Command makensis -ErrorAction SilentlyContinue
+    if ($command) {
+        $makensis = $command.Source
+    }
+}
+
+if (-not $makensis) {
+    throw "NSIS was not found. Install NSIS, then run this script again."
+}
 
 if (Test-Path -LiteralPath $setupBuilt) {
     Remove-Item -LiteralPath $setupBuilt -Force
 }
 
+$nsi = Join-Path $PSScriptRoot 'Export.nsi'
+$nsisArgs = @(
+    "/DPRODUCT_VERSION=$version"
+    "/DSTAGE=$stage"
+    "/DOUTFILE=$setupBuilt"
+)
+if ($includeJson) {
+    $nsisArgs += '/DINCLUDE_JSON'
+}
+
+$nsisArgs += $nsi
 Write-Host "Packaging $setupExe..."
-$iexpress = Join-Path $env:SystemRoot 'SysWOW64\iexpress.exe'
-if (-not (Test-Path -LiteralPath $iexpress)) {
-    $iexpress = Join-Path $env:SystemRoot 'System32\iexpress.exe'
-}
-& $iexpress /N /Q $sedPath
-$deadline = (Get-Date).AddSeconds(30)
-$lastSize = -1
-$stable = 0
-while ((Get-Date) -lt $deadline -and $stable -lt 2) {
-    if (Test-Path -LiteralPath $setupBuilt) {
-        $size = (Get-Item -LiteralPath $setupBuilt).Length
-        if ($size -gt 0 -and $size -eq $lastSize) {
-            $stable++
-        }
-        else {
-            $stable = 0
-            $lastSize = $size
-        }
-    }
-
-    Start-Sleep -Milliseconds 400
+& $makensis @nsisArgs
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
 }
 
-if ($stable -lt 2) {
-    throw "IExpress did not write $setupBuilt. Check $sedPath."
+if (-not (Test-Path -LiteralPath $setupBuilt)) {
+    throw "NSIS did not write $setupBuilt."
 }
 
 Copy-Item -LiteralPath $setupBuilt -Destination $setupExe -Force

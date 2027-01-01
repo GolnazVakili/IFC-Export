@@ -18,6 +18,7 @@ internal static class FlowFittingProxies
     {
         var created = new List<ElementId>();
         var hidden = new List<ElementId>();
+        var appearances = new List<(ElementId ShapeId, ResolvedAppearance Appearance)>();
         var colors = new ColorResolver();
         colors.Bind(view);
 
@@ -46,6 +47,7 @@ internal static class FlowFittingProxies
 
             created.Add(shape.Id);
             ResolvedAppearance appearance = colors.Resolve(element, view);
+            appearances.Add((shape.Id, appearance));
             CopyMaterial(element, shape);
             IfcAppearanceApplier.Index(colorsByIfcGuid, shape, appearance);
             SuppressOriginal(element);
@@ -74,7 +76,7 @@ internal static class FlowFittingProxies
             }
         }
 
-        return new ExportProxySet(created, hidden);
+        return new ExportProxySet(created, hidden, appearances);
     }
 
     public static void Remove(Document document, View view, ExportProxySet proxies) =>

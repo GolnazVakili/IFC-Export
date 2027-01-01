@@ -7,7 +7,8 @@ namespace MetroCIM.Services;
 
 internal readonly record struct ExportProxySet(
     IReadOnlyList<ElementId> Created,
-    IReadOnlyList<ElementId> Hidden);
+    IReadOnlyList<ElementId> Hidden,
+    IReadOnlyList<(ElementId ShapeId, ResolvedAppearance Appearance)> Appearances);
 
 internal static class CableTrayFittingProxies
 {
@@ -21,6 +22,7 @@ internal static class CableTrayFittingProxies
     {
         var created = new List<ElementId>();
         var hidden = new List<ElementId>();
+        var appearances = new List<(ElementId ShapeId, ResolvedAppearance Appearance)>();
         var colors = new ColorResolver();
         colors.Bind(view);
 
@@ -49,6 +51,7 @@ internal static class CableTrayFittingProxies
 
             created.Add(shape.Id);
             ResolvedAppearance appearance = colors.Resolve(element, view);
+            appearances.Add((shape.Id, appearance));
             CopyMaterial(element, shape);
             IfcAppearanceApplier.Index(colorsByIfcGuid, shape, appearance);
             SuppressOriginal(element);
@@ -77,7 +80,70 @@ internal static class CableTrayFittingProxies
             }
         }
 
-        return new ExportProxySet(created, hidden);
+        return new ExportProxySet(created, hidden, appearances);
+    }
+
+    public static void ApplyColors(Document document, View view, ExportProxySet replacements)
+    {
+        if (replacements.Appearances.Count == 0)
+            return;
+
+        ElementId? solidFillId = null;
+        foreach (FillPatternElement pattern in new FilteredElementCollector(document)
+                     .OfClass(typeof(FillPatternElement))
+                     .Cast<FillPatternElement>())
+        {
+            try
+            {
+                if (pattern.GetFillPattern()?.IsSolidFill == true)
+                {
+                    solidFillId = pattern.Id;
+                    break;
+                }
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+            }
+        }
+
+        foreach ((ElementId shapeId, ResolvedAppearance appearance) in replacements.Appearances)
+        {
+            if (document.GetElement(shapeId) is not Element shape)
+                continue;
+
+            try
+            {
+                Parameter? ifcMaterial = shape.LookupParameter("IfcSingleMaterialOverride");
+                if (ifcMaterial is { StorageType: StorageType.String, IsReadOnly: false })
+                    ifcMaterial.Set(IfcAppearanceApplier.MaterialName(appearance));
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+            }
+
+            if (view is not View3D view3D)
+                continue;
+
+            try
+            {
+                var color = new Autodesk.Revit.DB.Color(appearance.R, appearance.G, appearance.B);
+                OverrideGraphicSettings overrides = view3D.GetElementOverrides(shape.Id);
+                overrides.SetSurfaceForegroundPatternColor(color);
+                overrides.SetCutForegroundPatternColor(color);
+                if (solidFillId is not null)
+                {
+                    overrides.SetSurfaceForegroundPatternId(solidFillId);
+                    overrides.SetCutForegroundPatternId(solidFillId);
+                }
+
+                int transparency = Math.Clamp((int)Math.Round((255 - appearance.A) * 100d / 255d), 0, 100);
+                overrides.SetSurfaceTransparency(transparency);
+                view3D.SetElementOverrides(shape.Id, overrides);
+            }
+            catch (Autodesk.Revit.Exceptions.ApplicationException)
+            {
+            }
+        }
     }
 
     public static void Remove(Document document, View view, ExportProxySet proxies)

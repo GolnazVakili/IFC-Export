@@ -39,6 +39,10 @@
     <Resource Include="Resources\xkt_16.png" />
     <Resource Include="Resources\ifc_32.png" />
     <Resource Include="Resources\ifc_16.png" />
+    <Resource Include="Resources\about_32.png" />
+    <Resource Include="Resources\about_16.png" />
+    <EmbeddedResource Include="Resources\about_sample_1.jpg" LogicalName="MetroCIM.Resources.about_sample_1.jpg" />
+    <EmbeddedResource Include="Resources\about_sample_2.jpg" LogicalName="MetroCIM.Resources.about_sample_2.jpg" />
   </ItemGroup>
 
   <Target Name="DeployAddin" AfterTargets="Build" Condition="'$(DeployAddin)' == 'true'">
